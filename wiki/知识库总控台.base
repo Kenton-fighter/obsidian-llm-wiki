@@ -1,0 +1,122 @@
+filters:
+  and:
+    - file.inFolder("wiki")
+    - file.ext == "md"
+    - file.hasProperty("type")
+    - '!file.inFolder("wiki/_archive")'
+    - '!file.inFolder("wiki/_meta")'
+formulas:
+  type_label: if(type == "concept", "📘 概念", if(type == "source", "📄 来源", if(type == "entity", "🏛️ 实体", if(type == "comparison", "⚖️ 对比", if(type == "query", "🔍 查询", type)))))
+  status_flag: if(contested == true, "⚠️ 有争议", if(confidence == "low", "🟡 低可信", if(confidence == "medium", "🔵 中可信", if(confidence == "high", "🟢 高可信", "—"))))
+  source_count: if(sources, sources.length, 0)
+  link_count: file.links.length
+properties:
+  file.name:
+    displayName: 页面
+  note.type:
+    displayName: 类型
+  note.summary:
+    displayName: 一句话摘要
+  note.tags:
+    displayName: 标签
+  note.aliases:
+    displayName: 检索别名
+  note.confidence:
+    displayName: 可信度
+  note.contested:
+    displayName: 存在争议
+  note.contradictions:
+    displayName: 冲突对象
+  note.updated:
+    displayName: 更新日期
+  note.created:
+    displayName: 创建日期
+  formula.type_label:
+    displayName: 分类
+  formula.status_flag:
+    displayName: 质量信号
+  formula.source_count:
+    displayName: 来源数
+  formula.link_count:
+    displayName: 出链数
+views:
+  - type: table
+    name: 全部知识页（按类型）
+    groupBy:
+      property: type
+      direction: ASC
+    order:
+      - file.name
+      - formula.type_label
+      - summary
+      - tags
+      - formula.status_flag
+      - formula.source_count
+      - updated
+    sort:
+      - property: file.name
+        direction: ASC
+      - property: updated
+        direction: DESC
+    summaries:
+      file.name: Filled
+      formula.source_count: Sum
+  - type: table
+    name: 待复查与口径争议
+    filters:
+      or:
+        - contested == true
+        - confidence == "low"
+    order:
+      - file.name
+      - formula.status_flag
+      - contradictions
+      - summary
+      - tags
+      - updated
+    sort:
+      - property: updated
+        direction: DESC
+      - property: file.name
+        direction: ASC
+    summaries:
+      file.name: Filled
+  - type: table
+    name: 原始来源台账
+    filters: type == "source"
+    order:
+      - file.name
+      - summary
+      - tags
+      - formula.source_count
+      - formula.link_count
+      - updated
+    sort:
+      - property: updated
+        direction: DESC
+      - property: file.name
+        direction: ASC
+    summaries:
+      file.name: Filled
+      formula.link_count: Average
+  - type: kanban
+    name: 类型看板
+    groupBy:
+      property: type
+      direction: ASC
+    groupOrder:
+      - concept
+      - source
+      - entity
+      - comparison
+      - query
+    order:
+      - file.name
+      - summary
+      - tags
+      - formula.status_flag
+    sort:
+      - property: updated
+        direction: DESC
+      - property: file.name
+        direction: ASC

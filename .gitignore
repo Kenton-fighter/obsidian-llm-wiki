@@ -1,0 +1,6 @@
+# 由 kb_tools 添加的默认忽略项（不需要的项可以删掉，但请保留这一行，否则会再次自动补充）
+.obsidian/
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
