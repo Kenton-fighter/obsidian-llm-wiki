@@ -40,14 +40,8 @@
         .md/.txt 文件：在 frontmatter 中写入 source_url、ingested、sha256（对正文计算）。
         其他格式（如 PDF）：生成同目录的 <文件名>.meta.md 记录整个文件的哈希。
 """
-import argparse
-import hashlib
 import re
-import shutil
-import subprocess
 import sys
-import zipfile
-import xml.etree.ElementTree as ET
 
 
 def _force_utf8():
@@ -86,6 +80,8 @@ def read(p):
 
 
 def sha(data):
+    import hashlib
+
     if isinstance(data, str):
         data = data.encode("utf-8")
     return hashlib.sha256(data).hexdigest()
@@ -253,7 +249,7 @@ def build_index(pages, today):
 
 
 def strip_date(t):
-    return re.sub(r"^> 最后更新：\d{4}-\d{2}-\d{2}", "> 最后更新：", t, flags=re.M)
+    return re.sub(r"^> 最后更新：\d{4}-\d{2}-\d{2}", "> 最后更新：", t.replace("\r\n", "\n"), flags=re.M)
 
 
 def cmd_index(root):
@@ -283,6 +279,7 @@ def cmd_index(root):
 # ---------- search ----------
 
 # 保留原查询参与精确匹配；仅用问句片段补充召回。
+DEFAULT_SEARCH_LIMIT = 10
 QUESTION_BREAK = re.compile(
     r"请问|请帮我查一下|如何|怎么|怎样|多久|何时|什么时候|哪些|什么|哪里|哪儿|"
     r"是否|需要|应该|由谁|多少|能否|可以|\s+|[？?！!，,。；;、：:]"
@@ -315,6 +312,13 @@ def cmd_search(root, words, type_, tag, limit):
     queries = [word.lower() for word in words if word]
     questions = [query for query in queries if QUESTION_BREAK.search(query)]
     parts = {term for query in questions for term in question_parts(query)}
+    # 保留正常匹配的优先级，仅在较长的中文问句中寻找正文原有的连续四字短语。
+    phrase_windows = sorted({
+        run[i:i + 4]
+        for query in questions
+        for run in re.findall(r"[\u3400-\u9fff]{4,}", query[:256])
+        for i in range(len(run) - 3)
+    })
     results = []
     for p, (fm, body, _) in pages.items():
         if type_ and fm.get("type") != type_:
@@ -356,9 +360,18 @@ def cmd_search(root, words, type_, tag, limit):
                 for field, count in counts.items():
                     where[field] += count
                     part_score += weights[field]
+        strong_match = bool(exact_words or fragments)
+        if not strong_match and phrase_windows:
+            for term in phrase_windows:
+                counts = search_counts(term, fields, aliases)
+                if counts:
+                    fragments.append(term)
+                    for field in counts:
+                        where[field] += counts[field]
+                        part_score += weights[field]
         if queries and not (exact_words or fragments):
             continue
-        rank = (-exact_words, -exact_names, -score, -len(fragments), -part_score, p.stem.lower())
+        rank = (-exact_words, -exact_names, -score, -strong_match, -len(fragments), -part_score, p.stem.lower())
         results.append((rank, p, fm, where, matched_terms, fragments, body))
 
     results.sort(key=lambda row: row[0])
@@ -429,6 +442,8 @@ def ensure_gitignore(root):
 
 
 def _has_identity(root):
+    import subprocess
+
     for key in ("user.name", "user.email"):
         r = subprocess.run(["git", "-C", str(root), "config", key],
                            capture_output=True, text=True)
@@ -439,6 +454,9 @@ def _has_identity(root):
 
 def run_git(root, *args, ident=False):
     """运行 git，返回 (退出码, 标准输出, 标准错误)。ident=True 时，若用户没配置身份则临时使用 kb-tools 身份。"""
+    import shutil
+    import subprocess
+
     if shutil.which("git") is None:
         sys.exit("没有找到 git 命令，请先安装 git（https://git-scm.com）。")
     cmd = ["git", "-C", str(root), "-c", "core.quotepath=false"]
@@ -909,6 +927,8 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 def _docx_heading_levels(zf):
     """styleId → 标题级别。靠样式名判断（Heading 1 / 标题 1 / Title），与界面语言无关。"""
+    import xml.etree.ElementTree as ET
+
     levels = {}
     if "word/styles.xml" not in zf.namelist():
         return levels
@@ -927,6 +947,8 @@ def _docx_heading_levels(zf):
 
 def _docx_style_nums(zf):
     """styleId → (numId, ilvl)：编号直接定义在样式里的情况（如 Word 自带的"列表项目符号"），支持 basedOn 继承。"""
+    import xml.etree.ElementTree as ET
+
     if "word/styles.xml" not in zf.namelist():
         return {}
     own, based = {}, {}
@@ -955,6 +977,8 @@ def _docx_style_nums(zf):
 
 def _docx_list_kinds(zf):
     """(numId, ilvl) → 'bullet' 或 'number'。"""
+    import xml.etree.ElementTree as ET
+
     if "word/numbering.xml" not in zf.namelist():
         return {}
     root = ET.fromstring(zf.read("word/numbering.xml"))
@@ -1015,6 +1039,9 @@ def _para_text(p, bold=True):
 
 def docx_to_markdown(path):
     """把 .docx 转成 markdown，返回 (正文, 统计字典)。只用标准库。"""
+    import zipfile
+    import xml.etree.ElementTree as ET
+
     with zipfile.ZipFile(path) as zf:
         if "word/document.xml" not in zf.namelist():
             raise ValueError("缺少 word/document.xml")
@@ -1085,6 +1112,9 @@ def docx_to_markdown(path):
 
 
 def cmd_convert(path, url, force):
+    import zipfile
+    import xml.etree.ElementTree as ET
+
     p = Path(path)
     if not p.is_file():
         sys.exit(f"找不到文件：{p}")
@@ -1207,6 +1237,12 @@ def cmd_stamp(path, url):
 
 
 def main():
+    # 日常无选项查询直接使用相同的处理函数。带选项、帮助或错误参数仍由完整解析器处理。
+    argv = sys.argv[1:]
+    if argv[:1] == ["search"] and all(not arg.startswith("-") for arg in argv[1:]):
+        sys.exit(cmd_search(Path.cwd().resolve(), argv[1:], "", "", DEFAULT_SEARCH_LIMIT))
+
+    import argparse
     ap = argparse.ArgumentParser(description="知识库辅助工具")
     ap.add_argument("--root", default=".", help="知识库根目录（默认当前目录）")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1215,7 +1251,7 @@ def main():
     se.add_argument("words", nargs="*", help="关键词（命中任意一个即可，命中越多排名越靠前）")
     se.add_argument("--type", default="", help="只搜某类页面：source/concept/entity/comparison/query")
     se.add_argument("--tag", default="", help="只搜带有该标签的页面")
-    se.add_argument("--limit", type=int, default=10, help="最多显示几条（默认 10）")
+    se.add_argument("--limit", type=int, default=DEFAULT_SEARCH_LIMIT, help="最多显示几条（默认 10）")
     rc = sub.add_parser("recent", help="显示最近的日志记录")
     rc.add_argument("n", nargs="?", type=int, default=5, help="条数（默认 5）")
     cp = sub.add_parser("checkpoint", help="摄取前建立 git 检查点")
