@@ -1,9 +1,0 @@
-[
-  {"query": "借出去的机器几天得还？", "expected": ["wiki/concepts/设备归还期限.md"]},
-  {"query": "节后首个开放日到底指哪一天？", "expected": ["wiki/concepts/设备归还期限.md"]},
-  {"query": "节假日需要还设备吗？", "expected": ["wiki/concepts/设备归还期限.md"]},
-  {"query": "领取设备时需要登记哪些内容？", "expected": ["wiki/concepts/设备领取登记.md"]},
-  {"query": "设备编号由谁登记？", "expected": ["wiki/concepts/设备领取登记.md"]},
-  {"query": "设备", "expected": ["wiki/concepts/设备领取登记.md", "wiki/concepts/设备归还期限.md"]},
-  {"query": "会议室如何预约？", "expected": []}
-]

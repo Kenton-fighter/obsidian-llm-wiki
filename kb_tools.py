@@ -305,7 +305,9 @@ def search_counts(term, fields, aliases):
     return counts
 
 
-def rank_pages(pages, words, type_="", tag=""):
+def cmd_search(root, words, type_, tag, limit):
+    wiki = need_wiki(root)
+    pages, _, _ = collect(wiki)
     weights = {"文件名": 5, "标题": 5, "别名": 5, "标签": 4, "摘要": 3, "正文": 1}
     queries = [word.lower() for word in words if word]
     questions = [query for query in queries if QUESTION_BREAK.search(query)]
@@ -373,12 +375,6 @@ def rank_pages(pages, words, type_="", tag=""):
         results.append((rank, p, fm, where, matched_terms, fragments, body))
 
     results.sort(key=lambda row: row[0])
-    return results
-
-
-def cmd_search(root, words, type_, tag, limit):
-    pages, _, _ = collect(need_wiki(root))
-    results = rank_pages(pages, words, type_, tag)
     if not results:
         print("没有找到匹配的页面。")
         return 0
@@ -397,322 +393,6 @@ def cmd_search(root, words, type_, tag, limit):
             print("   …" + snippet[:80] + ("…" if len(snippet) > 80 else ""))
     shown = min(limit, len(results))
     print(f"\n共 {len(results)} 个匹配页面" + (f"，显示前 {shown} 个" if len(results) > shown else "") + "。")
-    return 0
-
-
-def cmd_evaluate(root, cases_file):
-    """同一次评估共用一份页面快照，检索排序与 search 完全一致。"""
-    import json
-
-    pages, _, _ = collect(need_wiki(root))
-    names = {p.relative_to(root).as_posix() for p in pages}
-    cases = json.loads((root / cases_file).read_text(encoding="utf-8-sig"))
-    if not isinstance(cases, list) or not cases:
-        raise ValueError("题集应为非空 JSON 数组")
-    ranks, recalls = [], {3: [], 5: []}
-    negatives = correct_empty = failures = 0
-    seen = set()
-    for i, case in enumerate(cases, 1):
-        if not isinstance(case, dict):
-            raise ValueError(f"第 {i} 题格式错误")
-        query, expected = case.get("query"), case.get("expected")
-        if not isinstance(query, str) or not query.strip() or query in seen:
-            raise ValueError(f"第 {i} 题的 query 为空或重复")
-        seen.add(query)
-        if not isinstance(expected, list) or not all(isinstance(p, str) and p in names for p in expected):
-            raise ValueError(f"第 {i} 题 expected 应列出库内现有页面路径，空数组表示预期零命中")
-        gold = set(expected)
-        hits = [row[1].relative_to(root).as_posix() for row in rank_pages(pages, [query])]
-        if gold:
-            rank = next((n for n, path in enumerate(hits, 1) if path in gold), 0)
-            ranks.append(rank)
-            for k in recalls:
-                recalls[k].append(len(gold.intersection(hits[:k])) / len(gold))
-            passed = 1 <= rank <= 2
-        else:
-            negatives += 1
-            passed = not hits
-            correct_empty += passed
-        failures += not passed
-        print(f"[{'通过' if passed else '未通过'}] {query}  前两名：{'、'.join(hits[:2]) or '无'}")
-        if not passed:
-            print(f"  预期：{'、'.join(expected) or '零命中'}")
-    if ranks:
-        count = len(ranks)
-        print(f"有目标 {count} 题，首位命中率 {ranks.count(1)/count:.1%}，"
-              f"前两名命中率 {sum(0 < rank <= 2 for rank in ranks)/count:.1%}，"
-              f"MRR {sum(1 / rank for rank in ranks if rank)/count:.3f}")
-        for k, values in recalls.items():
-            print(f"Recall@{k} {sum(values)/count:.1%}")
-    if negatives:
-        print(f"预期零命中 {negatives} 题，正确 {correct_empty} 题（{correct_empty/negatives:.1%}）")
-    return 2 if failures else 0
-
-
-# ---------- 可选的结论证据与换版复核 ----------
-
-def vault_path(root, relative, folder):
-    path = root / relative
-    if (not relative.startswith(folder + "/") or ".." in Path(relative).parts
-            or (root / folder) not in path.resolve().parents):
-        raise ValueError(f"路径应位于 {folder}/ 内：{relative}")
-    return path
-
-
-def require_fields(record, fields, label):
-    for key in fields:
-        if not isinstance(record.get(key), str) or not record[key].strip():
-            raise ValueError(f"{label} 缺少有效的 {key}")
-
-
-def unique_records(pairs):
-    records = {}
-    for key, value in pairs:
-        if key in records:
-            raise ValueError(f"证据登记有重复键：{key}")
-        records[key] = value
-    return records
-
-
-def load_evidence(root):
-    import json
-
-    path = vault_path(root, "wiki/_meta/evidence.json", "wiki")
-    if not path.exists():
-        return {}, {}
-    data = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_records)
-    if not isinstance(data, dict) or not all(isinstance(data.get(k), dict) for k in ("sources", "claims")):
-        raise ValueError("evidence.json 应包含 sources 和 claims 两个对象")
-    sources, claims = data["sources"], data["claims"]
-    paths = set()
-    for key, source in sources.items():
-        if not key.strip() or not isinstance(source, dict):
-            raise ValueError(f"来源格式错误：{key}")
-        require_fields(source, ("path", "sha256", "status"), key)
-        path = vault_path(root, source["path"], "raw")
-        if path in paths or path.name.endswith(".meta.md") or path.name == ".gitkeep":
-            raise ValueError(f"{key} 原件路径重复或指向元数据")
-        paths.add(path)
-        if not re.fullmatch("[0-9a-f]{64}", source["sha256"]):
-            raise ValueError(f"{key} 需登记 stamp 对应的 SHA-256")
-        if "previous" in source:
-            require_fields(source, ("previous",), key)
-            if source["previous"] not in sources:
-                raise ValueError(f"{key} 找不到前版 {source['previous']}")
-        if "changed" in source:
-            changed = source["changed"]
-            if ("previous" not in source or not isinstance(changed, list) or not changed
-                    or not all(isinstance(x, str) and x.strip() for x in changed)):
-                raise ValueError(f"{key} 需指定前版和变更条款列表，整版复核请省略 changed")
-    for start in sources:
-        key = start
-        visited = set()
-        while key:
-            if key in visited:
-                raise ValueError(f"版本关系成环：{key}")
-            visited.add(key)
-            key = sources[key].get("previous")
-    for key, claim in claims.items():
-        if not key.strip() or not isinstance(claim, dict):
-            raise ValueError(f"结论格式错误：{key}")
-        require_fields(claim, ("page", "text", "source", "clause", "quote"), key)
-        vault_path(root, claim["page"], "wiki")
-        if claim["source"] not in sources:
-            raise ValueError(f"{key} 未登记来源 {claim['source']}")
-    return sources, claims
-
-
-def original_text(root, source):
-    """核对独立登记的内容指纹。文本沿用 stamp 的正文口径。"""
-    path = vault_path(root, source["path"], "raw")
-    if not path.is_file():
-        raise ValueError("原件缺失")
-    if path.suffix.lower() in TEXT_EXT:
-        text = path.read_bytes().decode("utf-8-sig")
-        _, body, header = split_fm(text)
-        if not hash_matches(source["sha256"], body):
-            raise ValueError("原文哈希变化")
-        return body.splitlines(), header.group().count("\n") if header else 0
-    if sha(path.read_bytes()) != source["sha256"]:
-        raise ValueError("原件哈希变化")
-    return None, 0
-
-
-MANUAL_CHECK = "需打开二进制原件人工核对"
-
-
-def locate_clause(original, clause, quote=""):
-    lines, offset = original
-    if lines is None:
-        return ""
-    anchor = re.compile(r"(?<!\d)" + re.escape(clause) + r"(?!\d)")
-    matches = [f"L{i} {line}" for i, line in enumerate(lines, offset + 1)
-               if quote in line and anchor.search(line)]
-    return matches[0] if len(matches) == 1 else ""
-
-
-def check_evidence(root, pages, sources, claims):
-    originals, errors, excerpts = {}, {}, {}
-    for key, source in sources.items():
-        try:
-            originals[key] = original_text(root, source)
-        except (OSError, ValueError) as exc:
-            errors[key] = str(exc)
-    for key, claim in claims.items():
-        source_id = claim["source"]
-        if source_id in errors:
-            excerpts[key] = (errors[source_id], "")
-            continue
-        page = pages.get(root / claim["page"])
-        problem = ""
-        if not page or page[1].count(claim["text"]) != 1:
-            problem = "结论在页面正文中缺失或不唯一"
-        elif sources[source_id]["path"] not in as_list(page[0].get("sources")):
-            problem = "页面 sources 未列出对应原件"
-        if originals[source_id][0] is None:
-            excerpts[key] = (problem or MANUAL_CHECK, "")
-            continue
-        excerpt = locate_clause(originals[source_id], claim["clause"], claim["quote"])
-        if not excerpt:
-            problem = "条款与引文未能唯一定位到同一行"
-        excerpts[key] = (problem, excerpt)
-    return originals, errors, excerpts
-
-
-def cmd_evidence(root, pages, sources, claims, selected, original_only):
-    if selected and selected not in claims:
-        raise ValueError(f"未登记结论：{selected}")
-    if not claims:
-        raise ValueError("暂无登记结论，请查看 wiki/_meta/evidence.json")
-    if selected:
-        claims = {selected: claims[selected]}
-        source_id = claims[selected]["source"]
-        sources = {source_id: sources[source_id]}
-    _, errors, excerpts = check_evidence(root, pages, sources, claims)
-    for source_id, problem in errors.items():
-        print(f"待核：{sources[source_id]['path']} · {problem}")
-    pending = bool(errors)
-    for key, claim in claims.items():
-        source = sources[claim["source"]]
-        problem, excerpt = excerpts[key]
-        print(f"[{key}] {claim['source']}（{source['status']}） {source['path']} {claim['clause']}")
-        if not original_only:
-            print(f"  {claim['page']}  {claim['text']}")
-        if problem:
-            pending = True
-            print(f"  待核：{problem}")
-        if excerpt:
-            print(f"  原文 {excerpt}")
-    return 2 if pending else 0
-
-
-def review_items(root, pages, sources, claims):
-    """任务绑定到实际页面及依据，修改后旧的复核结论自动失效。"""
-    import json
-
-    originals, errors, excerpts = check_evidence(root, pages, sources, claims)
-    for key, message in errors.items():
-        yield None, f"{key} {sources[key]['path']} · {message}"
-
-    def task(page, description, evidence):
-        content = pages[page][2]
-        version = json.dumps(evidence, sort_keys=True, ensure_ascii=False)
-        token = sha_text(description + "\n" + version + "\n" + content)[:24]
-        return token, description
-
-    for key, (problem, _) in excerpts.items():
-        claim = claims[key]
-        if problem == MANUAL_CHECK:
-            source = sources[claim["source"]]
-            description = f"{key} {claim['page']} · {problem} · {source['path']} {claim['clause']}"
-            yield task(root / claim["page"], description, [source, claim])
-        elif problem and claim["source"] not in errors:
-            yield None, f"{key} {claim['page']} · {problem}"
-    for page, (fm, _, _) in pages.items():
-        if (fm.get("contested", "").lower() == "true" or fm.get("contradictions")
-                or fm.get("confidence", "").lower() == "low"):
-            yield task(page, f"{page.relative_to(root).as_posix()} · 争议或低可信度", [])
-    for key, source in sources.items():
-        old = source.get("previous")
-        if not old:
-            continue
-        prior = sources[old]
-        changed = source.get("changed")
-        transition = f"{old} → {key}（{source['status']}） · {source['path']}"
-        covered = set()
-        found = set()
-        for cid, claim in claims.items():
-            if claim["source"] != old:
-                continue
-            page = root / claim["page"]
-            covered.add(page)
-            if changed and claim["clause"] not in changed:
-                continue
-            found.add(claim["clause"])
-            description = f"{transition} · {claim['page']} · {cid} {claim['clause']} {claim['text']}"
-            if excerpts[cid][0] not in ("", MANUAL_CHECK) or key in errors:
-                yield None, description
-            else:
-                before = excerpts[cid][1] or "请打开前版原件核对"
-                after = locate_clause(originals[key], claim["clause"]) or "未唯一定位，请核对新版本原件"
-                description += f"\n  - 前版原文 {before}\n  - 新版同条号候选 {after}"
-                yield task(page, description, [prior, source, claim])
-        for clause in sorted(set(changed or []) - found):
-            yield None, f"{transition} · {clause} 无对应结论，请核对登记范围"
-        # 没有登记该来源的结论时，回退到页面级引用。
-        for page, (fm, _, _) in pages.items():
-            if page not in covered and prior["path"] in as_list(fm.get("sources")):
-                description = f"{transition} · {page.relative_to(root).as_posix()} · 页面引用前版，核对适用范围"
-                if key in errors or old in errors:
-                    yield None, description
-                else:
-                    yield task(page, description, [prior, source])
-
-
-def cmd_review(root, pages, sources, claims, resolve, note):
-    items = list(review_items(root, pages, sources, claims))
-    if resolve is not None or note is not None:
-        if not resolve or not note or not note.strip():
-            raise ValueError("需同时提供 --resolve 任务编号 和 --note 复核结论")
-        tasks = dict(items)
-        if resolve not in tasks:
-            raise ValueError("任务不存在或内容已变化，请重新运行 review")
-        target = vault_path(root, f"wiki/_meta/reviews/{resolve}.txt", "wiki")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        import os
-        import tempfile
-
-        # 完整写入后才发布，重复登记和并发操作都保留第一份记录。
-        tmp = tempfile.NamedTemporaryFile(dir=target.parent, delete=False, mode="w", encoding="utf-8")
-        try:
-            with tmp:
-                summary = " ".join(note.splitlines()).strip()
-                tmp.write(f"{date.today().isoformat()} {summary}\n{tasks[resolve]}\n")
-            if os.name == "nt":
-                os.rename(tmp.name, target)
-            else:
-                os.link(tmp.name, target)
-        except FileExistsError:
-            raise ValueError("该任务已有复核记录，请运行 review 查看")
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
-    pending = 0
-    print("# 复核清单\n")
-    if not sources:
-        print("尚未登记来源版本，仅检查页面争议和可信度。\n")
-    for token, description in items:
-        if not token:
-            print(f"- [ ] 请修正依据 · {description}")
-            pending += 1
-            continue
-        path = vault_path(root, f"wiki/_meta/reviews/{token}.txt", "wiki")
-        result = read(path).splitlines() if path.is_file() else []
-        if result:
-            print(f"- [x] {token} {description}\n  - 复核记录 {result[0]}")
-        else:
-            print(f"- [ ] {token} {description}")
-            pending += 1
-    print(f"\n待核 {pending} 项，已核 {len(items) - pending} 项。")
     return 0
 
 
@@ -1043,54 +723,7 @@ def cmd_undo(root):
 
 # ---------- lint ----------
 
-def llm_wiki_suggestions(checkout, root, pages, outbound, inbound, valid_targets):
-    """用同一份页面快照向本地 llm_wiki 请求修复建议。"""
-    import json
-    import shutil
-    import subprocess
-
-    node = shutil.which("node")
-    if not node:
-        sys.exit("增强检查需要 Node.js，或省略 --llm-wiki 运行基础检查。")
-    command = [node, str(Path(__file__).with_name("llm_wiki_lint.mjs"))]
-    if checkout:
-        checkout = Path(checkout).resolve()
-        if not (checkout / "src/lib/lint-structural-core.ts").is_file():
-            sys.exit(f"找不到 llm_wiki 源码，请检查 --llm-wiki 指定的目录：{checkout}")
-        command.append(str(checkout))
-
-    previous = {}
-    if (root / ".git").exists() and shutil.which("git") and has_head(root):
-        changed = git_ok(root, "diff", "--name-only", "-z", "--diff-filter=M", "HEAD", "--", "wiki")
-        for name in changed.split("\0"):
-            if root / name in pages:
-                previous[root / name] = git_ok(root, "show", f"HEAD:{name}").lstrip("\ufeff")
-    else:
-        print("当前库无可用的 Git HEAD，跳过前后版本字段对照。")
-
-    records = []
-    for path, (fm, _, text) in pages.items():
-        relative = path.relative_to(root / "wiki")
-        # 用库中已维护的别名、标签、同源关系提供关联线索。
-        tokens = [item.lower() for key in ("aliases", "tags", "sources") for item in as_list(fm.get(key))]
-        records.append({
-            "shortName": relative.as_posix(), "slug": relative.with_suffix("").as_posix(),
-            "title": fm.get("title", path.stem), "tokens": tokens,
-            "outlinks": sorted(outbound[path]), "broken": sorted(outbound[path] - valid_targets),
-            "orphan": not (inbound.get(path.stem.lower(), set()) - {path}),
-            "content": text, "previous": previous.get(path),
-        })
-    try:
-        result = subprocess.run(command, input=json.dumps(records, ensure_ascii=False),
-                                capture_output=True, encoding="utf-8", timeout=60)
-        if result.returncode:
-            sys.exit(f"llm_wiki 增强检查失败，请检查模块及 Node.js 版本：\n{result.stderr[:600]}")
-        return json.loads(result.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
-        sys.exit(f"无法完成 llm_wiki 增强检查：{exc}")
-
-
-def cmd_lint(root, llm_wiki=None):
+def cmd_lint(root):
     wiki = need_wiki(root)
     pages, meta, stems = collect(wiki)
     valid_targets = set(stems) | {p.stem.lower() for p in meta} | SPECIAL_LINKS
@@ -1269,10 +902,6 @@ def cmd_lint(root, llm_wiki=None):
         ("警告", "规模提醒", scale),
         ("提示", "其他", notes),
     ]
-    if llm_wiki is not None:
-        suggestions = llm_wiki_suggestions(llm_wiki, root, pages, outbound, inbound, valid_targets)
-        print(f"llm_wiki 增强检查完成，{len(suggestions)} 条建议。")
-        groups.append(("提示", "llm_wiki 复核建议", suggestions))
     n_err = n_warn = 0
     for level, title, items in groups:
         if not items:
@@ -1623,14 +1252,6 @@ def main():
     se.add_argument("--type", default="", help="只搜某类页面：source/concept/entity/comparison/query")
     se.add_argument("--tag", default="", help="只搜带有该标签的页面")
     se.add_argument("--limit", type=int, default=DEFAULT_SEARCH_LIMIT, help="最多显示几条（默认 10）")
-    ev = sub.add_parser("evaluate", help="用 JSON 题集评估实际搜索排序")
-    ev.add_argument("cases", help="题集路径，相对于知识库根目录")
-    evidence = sub.add_parser("evidence", help="对照已登记的结论与原文")
-    evidence.add_argument("id", nargs="?", help="仅检查指定结论")
-    evidence.add_argument("--original", action="store_true", help="只展示原文和定位信息")
-    review = sub.add_parser("review", help="列出换版、证据问题及争议页，登记复核结果")
-    review.add_argument("--resolve", help="已核对的任务编号")
-    review.add_argument("--note", help="复核依据和结论")
     rc = sub.add_parser("recent", help="显示最近的日志记录")
     rc.add_argument("n", nargs="?", type=int, default=5, help="条数（默认 5）")
     cp = sub.add_parser("checkpoint", help="摄取前建立 git 检查点")
@@ -1643,9 +1264,7 @@ def main():
     df.add_argument("--full", action="store_true", help="附上完整 diff")
     sub.add_parser("undo", help="撤销最近一次 ingest 提交")
     sub.add_parser("rollback", help="放弃未提交的改动，回到检查点")
-    lint = sub.add_parser("lint", help="机械检查")
-    lint.add_argument("--llm-wiki", nargs="?", const="", metavar="DIR",
-                      help="用随附 JavaScript 增强检查，可选填本地 llm_wiki 源码目录")
+    sub.add_parser("lint", help="机械检查")
     cv = sub.add_parser("convert", help="把 .docx 转成 markdown")
     cv.add_argument("file")
     cv.add_argument("--url", default="", help="资料的原始链接")
@@ -1662,17 +1281,6 @@ def main():
         sys.exit(cmd_index(root))
     if args.cmd == "search":
         sys.exit(cmd_search(root, args.words, args.type, args.tag, args.limit))
-    if args.cmd in ("evaluate", "evidence", "review"):
-        try:
-            if args.cmd == "evaluate":
-                sys.exit(cmd_evaluate(root, args.cases))
-            pages, _, _ = collect(need_wiki(root))
-            sources, claims = load_evidence(root)
-            if args.cmd == "evidence":
-                sys.exit(cmd_evidence(root, pages, sources, claims, args.id, args.original))
-            sys.exit(cmd_review(root, pages, sources, claims, args.resolve, args.note))
-        except (OSError, ValueError) as exc:
-            sys.exit(f"{args.cmd}：{exc}")
     if args.cmd == "recent":
         sys.exit(cmd_recent(root, args.n))
     if args.cmd == "checkpoint":
@@ -1686,7 +1294,7 @@ def main():
     if args.cmd == "rollback":
         sys.exit(cmd_rollback(root))
     if args.cmd == "lint":
-        sys.exit(cmd_lint(root, args.llm_wiki))
+        sys.exit(cmd_lint(root))
     if args.cmd == "convert-batch":
         need_wiki(root)
         from convert_to_md import convert_batch
