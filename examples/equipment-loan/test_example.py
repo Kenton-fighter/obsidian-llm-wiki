@@ -241,6 +241,100 @@ class EquipmentLoanTest(unittest.TestCase):
         self.assertIn("wiki/_archive/", self.cli("review"))
         self.assertNotIn("wiki/_archive/", self.cli("search", "共享设备借用规定摘要"))
 
+    def add_version(self, name, previous):
+        path = self.vault / f"wiki/sources/{name}.md"
+        raw = self.vault / f"raw/notes/{name}.md"
+        raw.write_text(name, encoding="utf-8")
+        self.cli("stamp", str(raw))
+        path.write_text(f"---\ntype: source\nsources: [raw/notes/{name}.md]\n"
+                        f"supersedes: [{previous}]\n---\n{name}", encoding="utf-8")
+        return path
+
+    def test_review_all_branches_and_cycle(self):
+        self.add_version("V2", "共享设备借用规定摘要")
+        wiki = self.vault / "wiki"
+        summary = wiki / "syntheses/C.md"
+        summary.parent.mkdir(exist_ok=True)
+        summary.write_text("[[A]] [[B]]", encoding="utf-8")
+        for name in ("A", "B"):
+            (wiki / f"concepts/{name}.md").write_text("[[共享设备借用规定摘要]]", encoding="utf-8")
+
+        def current():
+            rows = [s for s in self.cli("review").splitlines() if "→ wiki/syntheses/C.md ·" in s]
+            self.assertEqual(len(rows), 1)
+            return rows[0].split("] ")[1].split()[0]
+
+        key = current()
+        self.cli("review", "--sync")
+        self.cli("review", "--resolve", key, "--note", "两条依据已核")
+        (wiki / "concepts/D.md").write_text("无关", encoding="utf-8")
+        self.assertEqual(current(), key)
+        for name in ("B", "A"):
+            with (wiki / f"concepts/{name}.md").open("a", encoding="utf-8") as f:
+                f.write("修改")
+            self.assertNotEqual(current(), key)
+            key = current()
+        self.cli("review", "--sync")
+        self.assertIn("[ ] " + key, self.cli("review"))
+        with (wiki / "concepts/B.md").open("a", encoding="utf-8") as f:
+            f.write("[[C]]")
+        cycle_key = current()
+        self.assertNotEqual(cycle_key, key)
+        self.assertEqual(current(), cycle_key)
+
+    def test_archive_middle_version(self):
+        middle = self.add_version("V2", "共享设备借用规定摘要")
+        self.add_version("V3", "V2")
+        self.cli("review", "--sync")
+        archive = self.vault / "wiki/_archive"
+        archive.mkdir(exist_ok=True)
+        middle.rename(archive / middle.name)
+        self.cli("review", "--sync")
+        text = (self.vault / "wiki/_meta/review.md").read_text(encoding="utf-8")
+        self.assertRegex(text, r"- \[ \] 直接引用 · wiki/concepts/设备归还期限.md .*→ wiki/_archive/V2.md")
+        self.assertNotIn("共享设备借用规定摘要.md → wiki/sources/V3.md", text)
+
+    def test_unreadable_raw_preserves_checklist(self):
+        page = self.vault / "wiki/concepts/issue.md"
+        page.write_text("---\ncontested: true\n---\n", encoding="utf-8")
+        self.cli("review", "--sync")
+        checklist = self.vault / "wiki/_meta/review.md"
+        before = checklist.read_bytes()
+        raw = self.vault / "raw/notes/共享设备借用规定.md"
+        original = raw.read_bytes()
+        raw.write_bytes(b"\xff")
+        report = self.cli("review")
+        self.assertIn("原件无法读取", report)
+        self.assertIn("raw/notes/共享设备借用规定.md", report)
+        self.assertIn("争议 · wiki/concepts/issue.md", report)
+        self.assertIn("扫描不完整", self.cli("review", "--sync", code=1))
+        key = re.search(r"([0-9a-f]{16}) 争议", report)[1]
+        self.assertIn("扫描不完整", self.cli("review", "--resolve", key, "--note", "已核", code=1))
+        self.assertEqual(before, checklist.read_bytes())
+        raw.write_bytes(original)
+        self.cli("review", "--sync")
+        self.assertEqual(before, checklist.read_bytes())
+
+    def test_lint_unreadable_raw(self):
+        raw = self.vault / "raw/notes/共享设备借用规定.md"
+        raw.write_bytes(b"\xff")
+        report = self.cli("lint", code=1)
+        self.assertIn("原件无法读取", report)
+        self.assertIn(raw.name, report)
+        self.assertNotIn("尚未登记哈希", report)
+
+    def test_review_strict_dates(self):
+        page = self.vault / f"wiki/concepts/{RETURN}.md"
+        original = page.read_text(encoding="utf-8")
+        for value in ("20000101", "2023-02-29", "2024-02-29"):
+            page.write_text(original.replace("---\n", f"---\nreview_due: {value}\n", 1), encoding="utf-8")
+            invalid = value != "2024-02-29"
+            self.assertIn("复核日期无效" if invalid else "到期复核", self.cli("review"))
+            self.assertEqual("review_due 日期无效" in self.cli("lint", code=int(invalid)), invalid)
+        page.write_text(original.replace("---\n", "---\nlast_reviewed: 20240230\n", 1), encoding="utf-8")
+        self.assertIn("last_reviewed=20240230", self.cli("review"))
+        self.assertIn("last_reviewed 日期无效", self.cli("lint", code=1))
+
     def test_domains_and_due_dates(self):
         schema = self.vault / "wiki/SCHEMA.md"
         base = schema.read_text(encoding="utf-8")

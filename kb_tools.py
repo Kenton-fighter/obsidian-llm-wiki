@@ -94,6 +94,12 @@ def sha_text(text):
     return sha(text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+def parse_date(value):
+    if not DATE_RE.fullmatch(value):
+        raise ValueError("日期须为 YYYY-MM-DD")
+    return date.fromisoformat(value)
+
+
 def hash_matches(stored, body):
     """登记的哈希与正文是否一致（同时兼容旧版按原样换行算出的哈希）。"""
     return stored in (sha_text(body), sha(body))
@@ -813,9 +819,7 @@ def cmd_lint(root):
             for key in ("published", "effective", "expires"):
                 if fm.get(key):
                     try:
-                        date.fromisoformat(fm[key])
-                        if not DATE_RE.fullmatch(fm[key]):
-                            raise ValueError
+                        parse_date(fm[key])
                     except ValueError:
                         fm_issues.append(f"{name(p)}：{key} 需为有效日期 YYYY-MM-DD")
             if fm.get("expires") and fm.get("effective") and fm["expires"] < fm["effective"]:
@@ -844,9 +848,7 @@ def cmd_lint(root):
         for k in ("review_due", "last_reviewed"):
             if fm.get(k):
                 try:
-                    when = date.fromisoformat(fm[k])
-                    if not DATE_RE.fullmatch(fm[k]):
-                        raise ValueError
+                    when = parse_date(fm[k])
                     if k == "review_due" and when <= date.today():
                         flagged.append(f"{name(p)}：复核到期 {when}")
                 except ValueError:
@@ -895,16 +897,24 @@ def cmd_lint(root):
                 continue
             if not p.name.endswith(".meta.md") and p.resolve() not in registered:
                 unlinked.append(f"{name(p)}：未找到登记此原件的来源页，请核对摄取进度")
+            if p.suffix.lower() in TEXT_EXT or p.name.endswith(".meta.md"):
+                try:
+                    fm, body, _ = split_fm(p.read_bytes().decode("utf-8-sig"))
+                except (OSError, UnicodeError) as exc:
+                    source_issues.append(f"{name(p)}：原件无法读取或登记文件异常（{exc}）")
+                    continue
             if p.name.endswith(".meta.md"):
-                fm, _, _ = split_fm(read(p))
                 target = p.parent / fm.get("source_file", "")
                 if not target.is_file():
                     drift.append(f"{name(p)}：记录的源文件不存在")
-                elif fm.get("sha256") != sha(target.read_bytes()):
-                    drift.append(f"{name(target)}：内容与登记的哈希不一致")
+                else:
+                    try:
+                        if fm.get("sha256") != sha(target.read_bytes()):
+                            drift.append(f"{name(target)}：内容与登记的哈希不一致")
+                    except OSError as exc:
+                        source_issues.append(f"{name(target)}：原件无法读取（{exc}）")
                 continue
             if p.suffix.lower() in TEXT_EXT:
-                fm, body, _ = split_fm(read(p))
                 if "sha256" not in fm:
                     unstamped.append(name(p))
                 elif not hash_matches(fm["sha256"], body):

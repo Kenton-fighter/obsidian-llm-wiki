@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from kb_tools import (TEXT_EXT, TYPES, as_list, collect, hash_matches, links_in,
-                      need_wiki, read, sha_text, split_fm)
+                      need_wiki, parse_date, read, sha_text, split_fm)
 
 
 def domain_checks(root, pages):
@@ -64,15 +64,40 @@ def source_state(root, ref):
         meta = path.with_name(path.name + ".meta.md")
         if not meta.is_file():
             return "未登记哈希", digest
-        changed = split_fm(read(meta))[0].get("sha256") != digest
+        changed = split_fm(meta.read_bytes().decode("utf-8-sig"))[0].get("sha256") != digest
     return ("哈希变化" if changed else ""), digest
 
 
-def findings(root, wiki, pages):
+def affected_pages(direct, inbound, excluded):
+    """Display one shortest route, but include every upstream branch in the snapshot."""
+    routes = {p: (p,) for p in sorted(direct)}
+    parents = defaultdict(set)
+    queue = deque(routes)
+    while queue:
+        target = queue.popleft()
+        for other in sorted(inbound[target.stem.lower()] - excluded):
+            parents[other].add(target)
+            if other not in routes:
+                routes[other] = (*routes[target], other)
+                queue.append(other)
+    for target, chain in routes.items():
+        dependencies = set()
+        todo = [target]
+        while todo:
+            node = todo.pop()
+            if node not in dependencies:
+                dependencies.add(node)
+                todo.extend(parents[node])
+        yield chain, sorted(dependencies.difference(chain))
+
+
+def findings(root, wiki, pages, unreadable=None):
     records = {**dict(archived_sources(wiki)), **pages}
     by_name = defaultdict(list)
     refs = {}
     states = {}
+    if unreadable is None:
+        unreadable = set()
     inbound = defaultdict(set)
     for path, (fm, body, _) in records.items():
         if fm.get("type") == "source":
@@ -85,14 +110,21 @@ def findings(root, wiki, pages):
     def label(path):
         return path.relative_to(root).as_posix()
 
+    def state(ref):
+        if ref not in states:
+            try:
+                states[ref] = source_state(root, ref)
+            except (OSError, UnicodeError):
+                unreadable.add(ref)
+                states[ref] = ("无法读取", "unreadable")
+        return states[ref]
+
     def item(message, *paths):
         parts = [message]
         for path in paths:
             parts.append(sha_text(records[path][2]))
             for ref in refs[path]:
-                if ref not in states:
-                    states[ref] = source_state(root, ref)
-                parts.append(states[ref][1])
+                parts.append(state(ref)[1])
         return sha_text("\n".join(parts))[:16], message
 
     for path, issue in domain_checks(root, pages):
@@ -102,44 +134,48 @@ def findings(root, wiki, pages):
             yield item(f"争议 · {label(path)} · 核实冲突依据", path)
         if fm.get("confidence") == "low":
             yield item(f"低可信度 · {label(path)} · 核对支持依据", path)
-        due = fm.get("review_due")
-        if due:
+        for field in ("review_due", "last_reviewed"):
+            due = fm.get(field)
+            if not due:
+                continue
             try:
-                deadline = date.fromisoformat(due)
+                deadline = parse_date(due)
             except ValueError:
-                yield item(f"复核日期无效 · {label(path)} · {due}", path)
+                yield item(f"复核日期无效 · {label(path)} · {field}={due}", path)
             else:
-                if deadline <= date.today():
+                if field == "review_due" and deadline <= date.today():
                     yield item(f"到期复核 · {label(path)} · {due}", path)
         for ref in refs[path]:
-            if ref not in states:
-                states[ref] = source_state(root, ref)
-            issue = states[ref][0]
+            issue, _ = state(ref)
             if issue:
                 yield item(f"原件{issue} · {ref} → {label(path)}", path)
-        if fm.get("type") != "source":
+    # Follow historical edges from live sources without inferring transitive replacement.
+    queue = deque(p for p in pages if records[p][0].get("type") == "source")
+    seen = set()
+    while queue:
+        path = queue.popleft()
+        if path in seen:
             continue
+        seen.add(path)
+        fm = records[path][0]
         for old_name in as_list(fm.get("supersedes")):
             if len(by_name[old_name]) != 1:
                 raise ValueError(f"前版来源页缺失或重名：{old_name}")
             old = by_name[old_name][0]
+            if old not in pages:
+                queue.append(old)
             versions = (f"{label(old)} → {label(path)}（{fm.get('source_status', 'unknown')}）"
                         f" · 原件 {'、'.join(refs[old])} → {'、'.join(refs[path])}")
             yield item("换版核对 · " + versions, old, path)
             direct = {p for p in pages if p not in (old, path) and
                       (set(refs[p]).intersection(refs[old]) or p in inbound[old_name.lower()])}
-            # Follow backlinks only. Keep one shortest dependency chain per page.
-            queue = deque((p,) for p in sorted(direct))
-            seen = direct | {old, path}
-            while queue:
-                chain = queue.popleft()
-                target = chain[-1]
+            for chain, extra in affected_pages(direct, inbound, {old, path}):
                 kind = "直接引用" if len(chain) == 1 else "间接引用"
                 route = " → ".join(map(label, chain))
-                yield item(f"{kind} · {route} · {versions}", old, path, *chain)
-                for other in sorted(inbound[target.stem.lower()] - seen):
-                    seen.add(other)
-                    queue.append((*chain, other))
+                yield item(f"{kind} · {route} · {versions}", old, path, *chain, *extra)
+    for ref in sorted(unreadable):
+        if not any(ref in refs[p] for p in pages):
+            yield item(f"原件无法读取 · {ref} · 历史来源")
 
 
 TASK = re.compile(r"^- \[([ xX])\] (.*?) <!-- kb-review:([a-f0-9]{16}) -->$")
@@ -150,7 +186,13 @@ def review(root, args):
     path = wiki / "_meta/review.md"
     if wiki not in path.resolve().parents or path.is_symlink():
         raise ValueError("复核清单应位于当前 wiki/_meta 内")
-    current = dict(findings(root, wiki, collect(wiki)[0]))
+    unreadable = set()
+    current = dict(findings(root, wiki, collect(wiki)[0], unreadable))
+    if unreadable:
+        warning = "扫描不完整，原件无法读取，暂不更新清单：" + "、".join(sorted(unreadable))
+        if args.sync or args.resolve:
+            raise ValueError(warning)
+        print(warning)
     original = path.read_bytes() if path.exists() else b""
     lines = original.decode("utf-8").splitlines()
     registered = {}

@@ -87,7 +87,11 @@ python kb_tools.py review --resolve 编号 --note "已核对新版第二条，�
 
 清单位于 `wiki/_meta/review.md`。同步会追加新事项并标记失效的未结快照，保留处理记录和人工条目。编号关联页面和原件内容，修改后需重新核对。手动勾选会改变任务状态，建议通过命令记录日期与依据。人工条目在 Markdown 中管理。完成后按维护技能运行检查、追加日志并提交。
 
-可按需设置 `review_due` 和 `last_reviewed`。复核日期由使用者确定。领域专用检查参考[扩展模板](domains/_template/DOMAIN.md)，通过 Schema 顶部的 `domains` 列表启用。检查字段适用范围和必填项可运行 `lint` 与 `review`。
+复核清单只展示一条最短引用路径。编号同时跟踪其他相关引用分支，任一分支内容变化都需重新核对。归档中间版本后，工具仍会从活跃来源沿 `supersedes` 逐版检查，保留历史依据。每一版的实际替代范围须分别核对。
+
+若出现“扫描不完整”，只读预览仍列出其他问题。此时 `--sync` 与 `--resolve` 都会停止写入。先按路径检查原件及登记文件的读取权限和文本编码，恢复可读后重新预览。不要覆盖原件或重登哈希来消除提示。
+
+可按需设置 `review_due` 和 `last_reviewed`。日期由使用者确定，须为有效的 `YYYY-MM-DD`。领域专用检查参考[扩展模板](domains/_template/DOMAIN.md)，通过 Schema 顶部的 `domains` 列表启用。检查字段适用范围和必填项可运行 `lint` 与 `review`。
 
 ## `kb_tools.py` 常用命令
 
