@@ -186,6 +186,82 @@ class EquipmentLoanTest(unittest.TestCase):
         self.assertIn("supersedes=[共享设备借用规定摘要]", result)
         self.assertIn("第三条继续执行", result)
 
+    def test_review_dependencies_and_archive(self):
+        wiki = self.vault / "wiki"
+        old = wiki / "sources/共享设备借用规定摘要.md"
+        raw = self.vault / "raw/notes/正式版.md"
+        raw.write_text("第二条修订，第三条沿用。", encoding="utf-8")
+        self.cli("stamp", str(raw))
+        header = old.read_text(encoding="utf-8").split("\n---\n")[0]
+        new = old.with_name("正式版.md")
+        new.write_text(header.replace("共享设备借用规定摘要", "正式版")
+                       .replace("共享设备借用规定.md", "正式版.md") +
+                       "\nsource_status: effective\nsupersedes: [共享设备借用规定摘要]\n---\n新版。",
+                       encoding="utf-8")
+        summary = wiki / "concepts/汇总.md"
+        summary.write_text(header.replace("type: source", "type: synthesis")
+                           .replace("共享设备借用规定摘要", "汇总")
+                           .replace("raw/notes/共享设备借用规定.md", "") +
+                           "\n---\n见 [[设备归还期限]]。", encoding="utf-8")
+        unrelated = wiki / "concepts/无关页.md"
+        unrelated.write_text(summary.read_text(encoding="utf-8").replace("汇总", "无关页")
+                             .replace("[[设备归还期限]]", "其他资料"), encoding="utf-8")
+        report = self.cli("review")
+        self.assertIn("直接引用 · wiki/concepts/设备归还期限.md", report)
+        self.assertIn("间接引用 · wiki/concepts/设备归还期限.md → wiki/concepts/汇总.md", report)
+        self.assertNotIn("无关页", report)
+        checklist = wiki / "_meta/review.md"
+        self.assertFalse(checklist.exists())
+        key = re.search(r"([0-9a-f]{16}) 间接引用", report)[1]
+        self.cli("review", "--sync")
+        with checklist.open("a", encoding="utf-8") as stream:
+            stream.write("\n- [ ] 人工记录\n")
+        before = checklist.read_bytes()
+        self.cli("review", "--sync")
+        self.assertEqual(checklist.read_bytes(), before)
+        args = ("review", "--resolve", key, "--note", "第三条沿用")
+        self.cli(*args)
+        self.assertIn("[x] " + key, self.cli("review"))
+        raw.write_text(raw.read_text(encoding="utf-8") + "又有修改", encoding="utf-8")
+        self.assertIn("依据已变化", self.cli(*args, code=1))
+        self.assertIn("原件哈希变化", self.cli("review"))
+        raw.write_text("又有修改", encoding="utf-8")
+        self.assertIn("原件未登记哈希", self.cli("review"))
+        self.cli("review", "--sync")
+        updated = checklist.read_text(encoding="utf-8")
+        for needle in ("第三条沿用", "人工记录", "- [ ] 间接引用"):
+            self.assertIn(needle, updated)
+        (wiki / "_archive").mkdir(exist_ok=True)
+        old.rename(wiki / "_archive" / old.name)
+        for page in (wiki / "concepts").glob("*.md"):
+            page.write_text(page.read_text(encoding="utf-8").replace("[[共享设备借用规定摘要]]", "原版"),
+                            encoding="utf-8")
+        self.cli("index")
+        self.cli("lint")
+        self.assertIn("wiki/_archive/", self.cli("review"))
+        self.assertNotIn("wiki/_archive/", self.cli("search", "共享设备借用规定摘要"))
+
+    def test_domains_and_due_dates(self):
+        schema = self.vault / "wiki/SCHEMA.md"
+        base = schema.read_text(encoding="utf-8")
+        config = self.vault / "domains/示例/DOMAIN.md"
+        config.parent.mkdir(parents=True)
+        shutil.copyfile(CLI.parent / "domains/_template/DOMAIN.md", config)
+        schema.write_text("---\ndomains: [示例]\n---\n" + base, encoding="utf-8")
+        self.assertIn("领域 示例 缺少 publisher", self.cli("lint"))
+        self.assertIn("缺少 publisher", self.cli("review"))
+        self.assertNotIn("设备归还期限.md", self.cli("review"))
+        schema.write_text(base, encoding="utf-8")
+        self.assertNotIn("缺少 publisher", self.cli("lint"))
+        self.assertIn("待核 0 项", self.cli("review"))
+        self.assertEqual(self.titles("借出去的机器几天得还？")[0], RETURN)
+        source = self.vault / "wiki/sources/共享设备借用规定摘要.md"
+        source.write_text(source.read_text(encoding="utf-8").replace("type: source",
+                          "type: source\nreview_due: 2020-01-01"), encoding="utf-8")
+        self.assertIn("到期复核", self.cli("review"))
+        schema.write_text("---\ndomains: [../invalid]\n---\n" + base, encoding="utf-8")
+        self.assertIn("无效领域", self.cli("review", code=1))
+
     def test_missing_holiday_exception(self):
         self.cli("index")
         self.cli("lint")

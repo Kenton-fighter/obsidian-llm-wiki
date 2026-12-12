@@ -9,7 +9,7 @@
 - **分层目录与只读原文溯源**：`inbox/` 暂存待处理资料，`raw/` 归档只读原文并由 `kb_tools.py stamp` 登记 SHA-256 哈希与来源元数据，`wiki/` 存放结构化编译页面。
 - **内置维护技能与 Obsidian 插件**：自带 `.agents/skills/`（`kb-ingest`、`kb-query`、`kb-lint`、`kb-maintain`）与 `.agents/plugins/obsidian/`（支持 Obsidian Flavored Markdown、Bases、JSON Canvas 等规范）。
 - **摄取防漏与检索保障**：`wiki/SCHEMA.md` 固化四条硬规则——双轨别名必填、一级章节覆盖核对、四类关键红线必提、提交前大白话检索抽测，降低长文档遗漏与术语检索失灵风险。
-- **Obsidian Bases 总控台**：内置 [wiki/知识库总控台.base](wiki/知识库总控台.base)，提供「全部知识页（按类型）」「待复查与口径争议」「原始来源台账」「类型看板」四个视图。
+- **Obsidian Bases 总控台**：内置 [wiki/知识库总控台.base](wiki/知识库总控台.base)，提供「全部知识页（按类型）」「到期复核」「待复查与口径争议」「原始来源台账」「类型看板」五个视图。
 - **本地 CLI 工具链**：通过 `kb_tools.py` 完成全文检索、自动生成 `wiki/index.md`、格式转换（`convert` / `convert-batch`）、机械 Lint 以及基于 Git 的安全检查点与回滚。
 
 ## 目录结构
@@ -72,6 +72,22 @@ python -B examples/equipment-loan/test_example.py -v
 推荐 Python 3.10+。检索使用标准库，按次扫描，每个文件返回一个最相关的片段。短页提供全文，长文显示章节和行号。联合检索显示来源页登记的效力信息与双链、共同来源线索。原文限定只查 raw 内的 Markdown、TXT 及对应的转换阅读稿。阅读稿取最后修改的一份，要求转换完成、原件指纹与正文哈希均匹配。哈希变化或阅读稿异常会在标准错误流提示，引用前核对原件。
 
 `--context-chars` 限制片段输出总字符数（默认 8000，最小 256）。超预算段落仅返回定位提示。限定某一份文件时直接打开该文件核对。基础页面搜索支持类型和标签筛选。
+
+## 换版与复核
+
+向 Agent 提出“核对这份新版影响了哪些页面”或“检查哪些知识需要复核”。先用 `python kb_tools.py review` 只读预览。来源页用 `supersedes: [前版来源页名]` 表示有依据的替代关系。工具按原件相对路径和旧来源页链接查直接引用，沿反向链接给出间接引用路径。候选页面仍需核实具体条款、时点及例外。历史来源页归档时保留唯一的文件名，原件继续保存在 raw。
+
+维护清单时按 AGENTS.md 建检查点。以下命令按顺序展示登记与处理，编号替换为实际输出。
+
+```shell
+python kb_tools.py review --sync
+python kb_tools.py review
+python kb_tools.py review --resolve 编号 --note "已核对新版第二条，第三条例外沿用"
+```
+
+清单位于 `wiki/_meta/review.md`。同步会追加新事项并标记失效的未结快照，保留处理记录和人工条目。编号关联页面和原件内容，修改后需重新核对。手动勾选会改变任务状态，建议通过命令记录日期与依据。人工条目在 Markdown 中管理。完成后按维护技能运行检查、追加日志并提交。
+
+可按需设置 `review_due` 和 `last_reviewed`。复核日期由使用者确定。领域专用检查参考[扩展模板](domains/_template/DOMAIN.md)，通过 Schema 顶部的 `domains` 列表启用。检查字段适用范围和必填项可运行 `lint` 与 `review`。
 
 ## `kb_tools.py` 常用命令
 

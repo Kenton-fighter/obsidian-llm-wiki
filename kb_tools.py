@@ -732,6 +732,7 @@ def cmd_undo(root):
 # ---------- lint ----------
 
 def cmd_lint(root):
+    from kb_review import archived_sources, domain_checks
     wiki = need_wiki(root)
     pages, meta, stems = collect(wiki)
     valid_targets = set(stems) | {p.stem.lower() for p in meta} | SPECIAL_LINKS
@@ -784,11 +785,21 @@ def cmd_lint(root):
     source_issues = []
     registered = set()
     source_names = {p.stem for p, (fm, _, _) in pages.items() if fm.get("type") == "source"}
+    archive_names = [p.stem for p, _ in archived_sources(wiki)]
+    for old in archive_names:
+        if old in source_names:
+            duplicates.append(f"历史来源页重名：{old}")
+        source_names.add(old)
     raw_root = (root / "raw").resolve()
 
     # frontmatter / 标签 / 质量信号
     taxonomy = load_taxonomy(wiki)
     fm_issues, tag_issues, flagged, single_src, long_sum, quote_issues = [], [], [], [], [], []
+    try:
+        for path, issue in domain_checks(root, pages):
+            flagged.append(f"{name(path)}：{issue}")
+    except ValueError as exc:
+        fm_issues.append(str(exc))
     for p, (fm, body, text) in pages.items():
         if not fm:
             fm_issues.append(f"{name(p)}：缺少 frontmatter")
@@ -830,6 +841,16 @@ def cmd_lint(root):
                     registered.add(target)
         if fm.get("type") and fm["type"] not in TYPES:
             fm_issues.append(f"{name(p)}：type 应为 {'/'.join(sorted(TYPES))} 之一，当前为 {fm['type']}")
+        for k in ("review_due", "last_reviewed"):
+            if fm.get(k):
+                try:
+                    when = date.fromisoformat(fm[k])
+                    if not DATE_RE.fullmatch(fm[k]):
+                        raise ValueError
+                    if k == "review_due" and when <= date.today():
+                        flagged.append(f"{name(p)}：复核到期 {when}")
+                except ValueError:
+                    fm_issues.append(f"{name(p)}：{k} 日期无效")
         for k in ("created", "updated"):
             if k in fm and not DATE_RE.match(fm[k]):
                 fm_issues.append(f"{name(p)}：{k} 不是 YYYY-MM-DD 格式")
@@ -922,7 +943,7 @@ def cmd_lint(root):
         ("提示", "待核对的归档资料", unlinked),
         ("提示", "暂无入链的页面", orphans),
         ("警告", "raw 资料哈希漂移", drift),
-        ("警告", "有争议或低可信度的页面", flagged),
+        ("警告", "需复核的页面与领域字段", flagged),
         ("警告", "标签问题", tag_issues),
         ("提示", "页面关联参考", few_links),
         ("警告", "frontmatter 需要加引号", quote_issues),
@@ -1299,6 +1320,11 @@ def main():
     sub.add_parser("undo", help="撤销最近一次 ingest 提交")
     sub.add_parser("rollback", help="放弃未提交的改动，回到检查点")
     sub.add_parser("lint", help="机械检查")
+    review = sub.add_parser("review", help="查看复核事项、换版影响和证据变化")
+    action = review.add_mutually_exclusive_group()
+    action.add_argument("--sync", action="store_true", help="同步到 wiki/_meta/review.md")
+    action.add_argument("--resolve", metavar="ID", help="关闭已登记的事项")
+    review.add_argument("--note", help="记录处理决定和依据")
     cv = sub.add_parser("convert", help="把 .docx 转成 markdown")
     cv.add_argument("file")
     cv.add_argument("--url", default="", help="资料的原始链接")
@@ -1345,6 +1371,15 @@ def main():
         sys.exit(cmd_rollback(root))
     if args.cmd == "lint":
         sys.exit(cmd_lint(root))
+    if args.cmd == "review":
+        if args.note is not None and not args.resolve:
+            ap.error("--note 需要配合 --resolve")
+        from kb_review import review
+        try:
+            review(root, args)
+        except (ValueError, OSError) as exc:
+            sys.exit(f"review：{exc}")
+        return
     if args.cmd == "convert-batch":
         need_wiki(root)
         from convert_to_md import convert_batch

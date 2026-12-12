@@ -77,6 +77,8 @@ kb_tools.py   辅助脚本，convert-batch 使用同目录的 convert_to_md.py
 
 ## 读取规则
 
+- 执行知识任务时先看 `wiki/SCHEMA.md` 顶部 domains 列表；缺省或空列表使用通用规则。按列表加载库内 `domains/<目录名>/DOMAIN.md` 的对应任务段落。扩展只补充专业分析要求。领域配置冲突时指出冲突项，避免推断未核实字段。
+
 - 不要每次会话开始时通读 SCHEMA、index、log。每个技能写明了开始前该读什么。
 - 同一次会话里已经读过的文件不要重复读，除非我说过改动了它。
 - 可浏览较短的 `wiki/index.md`、沿页面链接查找，或对 `wiki/` 做全文搜索。需要排序或按类型、标签筛选时，可用 `python kb_tools.py search`。
@@ -93,6 +95,7 @@ python kb_tools.py search --tag 技术 --limit 20  # 只按标签筛选
 python kb_tools.py index                         # 重建 wiki/index.md（不要手动编辑它）
 python kb_tools.py recent 5                      # 最近 5 条日志，并统计总条数和 ingest 条数
 python kb_tools.py lint                          # 机械检查
+python kb_tools.py review                        # 只读列出换版影响、异常和待核项
 python kb_tools.py stamp raw/articles/x.md --url 链接   # 给 raw 资料登记哈希（不要自己手算）
 ```
 

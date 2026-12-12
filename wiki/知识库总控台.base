@@ -29,6 +29,10 @@ properties:
     displayName: 冲突对象
   note.updated:
     displayName: 更新日期
+  note.last_reviewed:
+    displayName: 最近复核
+  note.review_due:
+    displayName: 复核期限
   note.created:
     displayName: 创建日期
   formula.type_label:
@@ -40,6 +44,17 @@ properties:
   formula.link_count:
     displayName: 出链数
 views:
+  - type: table
+    name: 到期复核
+    filters: 'review_due && date(review_due) <= today()'
+    order:
+      - file.name
+      - review_due
+      - last_reviewed
+      - summary
+    sort:
+      - property: review_due
+        direction: ASC
   - type: table
     name: 全部知识页（按类型）
     groupBy:
