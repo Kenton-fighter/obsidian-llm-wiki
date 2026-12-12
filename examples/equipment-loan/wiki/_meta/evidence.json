@@ -1,0 +1,39 @@
+{
+  "sources": {
+    "loan-v1": {
+      "path": "raw/notes/共享设备借用规定.md",
+      "sha256": "f2596db7346b565f8317a84ba1dead24f576bf884fe0ea4ef752b23c775dcc2b",
+      "status": "示例原版"
+    },
+    "loan-v2": {
+      "path": "raw/notes/共享设备借用规定修订稿.md",
+      "sha256": "1d762d88476bc16286b51fe90a72ef529cad936111edc79e7ba05335739e5086",
+      "status": "模拟修订稿，尚未生效",
+      "previous": "loan-v1",
+      "changed": ["第二条"]
+    }
+  },
+  "claims": {
+    "pickup": {
+      "page": "wiki/concepts/设备领取登记.md",
+      "text": "依据第一条，领取设备时，借用人须登记设备编号和领取日期。",
+      "source": "loan-v1",
+      "clause": "第一条",
+      "quote": "借用人须登记设备编号和领取日期"
+    },
+    "deadline": {
+      "page": "wiki/concepts/设备归还期限.md",
+      "text": "依据第二条，普通设备自领取次日起算，借期为7个自然日。",
+      "source": "loan-v1",
+      "clause": "第二条",
+      "quote": "普通设备自领取次日起算，借期为7个自然日"
+    },
+    "holiday": {
+      "page": "wiki/concepts/设备归还期限.md",
+      "text": "依据第三条，到期日遇节假日，顺延至节后首个开放日。",
+      "source": "loan-v1",
+      "clause": "第三条",
+      "quote": "到期日遇节假日，顺延至节后首个开放日"
+    }
+  }
+}
