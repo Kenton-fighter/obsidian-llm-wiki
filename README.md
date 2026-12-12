@@ -18,11 +18,13 @@
 .
 ├── AGENTS.md                 # Agent 维护总则（身份边界、确认分级、安全与 Git 检查点规则）
 ├── kb_tools.py               # 知识库辅助脚本（检索、索引、Lint、哈希登记、Git 检查点等）
+├── kb_retrieval.py           # 联合检索、原文定位和关联线索
 ├── convert_to_md.py          # 配套文档转 Markdown 脚本
 ├── inbox/                    # 收件箱：存放尚未摄取的原始资料
 │   └── README.md
 ├── raw/                      # 已归档的原始资料（正文只读）
 │   ├── articles/
+│   ├── documents/            # 正式文档、报告、规范
 │   ├── assets/
 │   ├── notes/
 │   └── papers/
@@ -35,9 +37,10 @@
 │   ├── concepts/             # 概念页
 │   ├── entities/             # 实体页（人物、组织、工具、项目等）
 │   ├── comparisons/          # 并列对比分析页
+│   ├── syntheses/            # 持续更新的跨来源综合页
 │   └── queries/              # 值得沉淀的查询结果页
 ├── outputs/                  # 一次性报告与交付物（不纳入 wiki 索引）
-├── templates/                # 页面骨架模板（source / concept / entity / comparison / query）
+├── templates/                # 页面骨架模板（source / concept / entity / comparison / synthesis / query）
 └── .agents/
     ├── skills/               # kb-ingest / kb-query / kb-lint / kb-maintain
     └── plugins/obsidian/     # Obsidian 官方技能集
@@ -56,17 +59,33 @@
    - 将文章、PDF、DOCX 或笔记放入 `inbox/`，对 Agent 说：「处理 inbox」。
    - Agent 会按 `AGENTS.md` 中的确认分级（前 3 次摄取用于校准，默认先确认计划）归档原文、建页互链、重建索引并提交检查点。
 
+## 如何查到具体依据
+
+在 Agent 中直接提问，例如“出借的仪器多长时间必须交回来？”或“只看原文，到期日碰上节假日怎么办？”。[查询技能](.agents/skills/kb-query/SKILL.md) 负责改写、补查和判断依据。下列命令可独立试跑虚构样例的检索步骤。
+
+```shell
+python kb_tools.py --root examples/equipment-loan search --joint "设备借期" --limit 2
+python kb_tools.py --root examples/equipment-loan search --raw-only "节后首个开放日"
+python -B examples/equipment-loan/test_example.py -v
+```
+
+推荐 Python 3.10+。检索使用标准库，按次扫描，每个文件返回一个最相关的片段。短页提供全文，长文显示章节和行号。联合检索显示来源页登记的效力信息与双链、共同来源线索。原文限定只查 raw 内的 Markdown、TXT 及对应的转换阅读稿。阅读稿取最后修改的一份，要求转换完成、原件指纹与正文哈希均匹配。哈希变化或阅读稿异常会在标准错误流提示，引用前核对原件。
+
+`--context-chars` 限制片段输出总字符数（默认 8000，最小 256）。超预算段落仅返回定位提示。限定某一份文件时直接打开该文件核对。基础页面搜索支持类型和标签筛选。
+
 ## `kb_tools.py` 常用命令
 
 ```bash
 python kb_tools.py search 关键词1 关键词2       # 搜索页面（按命中词数排序）
-python kb_tools.py search 词 --type concept   # 按页面类型筛选（source/concept/entity/comparison/query）
+python kb_tools.py search 词 --type concept   # 按页面类型筛选，综合页用 synthesis
+python kb_tools.py search --joint "完整问题"  # 联合检索知识页与原件
+python kb_tools.py search --raw-only "关键词" # 查原件及阅读稿
 python kb_tools.py search --tag 标签 --limit 20
 python kb_tools.py index                      # 自动重建 wiki/index.md（不要手改）
 python kb_tools.py lint                       # 机械体检（frontmatter、死链、标签等）
 python kb_tools.py recent 5                   # 查看最近 5 条操作日志与统计
 python kb_tools.py stamp raw/articles/x.md --url <来源链接>
-python kb_tools.py convert-batch              # 批量转换 raw/ 中文档为 Markdown
+python kb_tools.py convert-batch raw/documents # 转换归档文档
 python kb_tools.py checkpoint "标题"          # 改动前建立 Git 检查点
 python kb_tools.py commit "标题"              # 提交为一次 ingest（非摄取可用 --type query/lint/update）
 python kb_tools.py diff                       # 查看本次改动与风险提示

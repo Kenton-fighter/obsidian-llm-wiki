@@ -61,7 +61,9 @@ from pathlib import Path
 
 REQUIRED = ["title", "type", "summary", "created", "updated", "tags", "sources"]
 SECTIONS = [("source", "来源"), ("concept", "概念"), ("entity", "实体"),
-            ("comparison", "对比"), ("query", "查询")]
+            ("comparison", "对比"), ("synthesis", "综合"), ("query", "查询")]
+SOURCE_STATUSES = {"draft", "pending_effective", "effective", "partially_superseded",
+                   "superseded", "expired", "unknown"}
 TYPES = {t for t, _ in SECTIONS}
 TEXT_EXT = {".md", ".txt"}
 SUMMARY_MAX = 80
@@ -235,6 +237,8 @@ def build_index(pages, today):
     ]
     order = [s for _, s in SECTIONS] + (["其他类型"] if "其他类型" in by else [])
     for sec in order:
+        if sec == "综合" and not by.get(sec):
+            continue  # 旧库没有综合页时，保持既有索引格式
         entries = sorted(by.get(sec, []), key=lambda e: e[0].lower())
         lines += [f"## {sec}", ""]
         if len(entries) > 50:  # 分区过大：按第一个标签拆成子分区
@@ -305,9 +309,7 @@ def search_counts(term, fields, aliases):
     return counts
 
 
-def cmd_search(root, words, type_, tag, limit):
-    wiki = need_wiki(root)
-    pages, _, _ = collect(wiki)
+def rank_pages(pages, words, type_="", tag=""):
     weights = {"文件名": 5, "标题": 5, "别名": 5, "标签": 4, "摘要": 3, "正文": 1}
     queries = [word.lower() for word in words if word]
     questions = [query for query in queries if QUESTION_BREAK.search(query)]
@@ -375,6 +377,12 @@ def cmd_search(root, words, type_, tag, limit):
         results.append((rank, p, fm, where, matched_terms, fragments, body))
 
     results.sort(key=lambda row: row[0])
+    return results
+
+
+def cmd_search(root, words, type_, tag, limit):
+    pages, _, _ = collect(need_wiki(root))
+    results = rank_pages(pages, words, type_, tag)
     if not results:
         print("没有找到匹配的页面。")
         return 0
@@ -774,6 +782,8 @@ def cmd_lint(root):
             index_issues.append("index.md 与页面内容不同步（例如 summary 已修改）")
 
     source_issues = []
+    registered = set()
+    source_names = {p.stem for p, (fm, _, _) in pages.items() if fm.get("type") == "source"}
     raw_root = (root / "raw").resolve()
 
     # frontmatter / 标签 / 质量信号
@@ -787,6 +797,21 @@ def cmd_lint(root):
         if miss:
             fm_issues.append(f"{name(p)}：缺少字段 {', '.join(miss)}")
         if fm.get("type") == "source" or p.relative_to(wiki).parts[0] == "sources":
+            if fm.get("source_status", "unknown") not in SOURCE_STATUSES:
+                fm_issues.append(f"{name(p)}：未知 source_status")
+            for key in ("published", "effective", "expires"):
+                if fm.get(key):
+                    try:
+                        date.fromisoformat(fm[key])
+                        if not DATE_RE.fullmatch(fm[key]):
+                            raise ValueError
+                    except ValueError:
+                        fm_issues.append(f"{name(p)}：{key} 需为有效日期 YYYY-MM-DD")
+            if fm.get("expires") and fm.get("effective") and fm["expires"] < fm["effective"]:
+                fm_issues.append(f"{name(p)}：失效日期早于生效日期")
+            for old in as_list(fm.get("supersedes")):
+                if old == p.stem or old not in source_names:
+                    fm_issues.append(f"{name(p)}：supersedes 需指向其他来源页 → {old}")
             sources = as_list(fm.get("sources"))
             if not sources:
                 source_issues.append(f"{name(p)}：sources 需登记归档原文")
@@ -801,6 +826,8 @@ def cmd_lint(root):
                     valid = False
                 if not valid:
                     source_issues.append(f"{name(p)}：找不到有效的 raw 原文 → {source}")
+                else:
+                    registered.add(target)
         if fm.get("type") and fm["type"] not in TYPES:
             fm_issues.append(f"{name(p)}：type 应为 {'/'.join(sorted(TYPES))} 之一，当前为 {fm['type']}")
         for k in ("created", "updated"):
@@ -823,9 +850,9 @@ def cmd_lint(root):
             flagged.append(f"{name(p)}：contested（有未解决的矛盾）")
         if fm.get("confidence", "").lower() == "low":
             flagged.append(f"{name(p)}：confidence 为 low")
-        if fm.get("contradictions"):
+        if as_list(fm.get("contradictions")):
             flagged.append(f"{name(p)}：与 {fm['contradictions']} 存在冲突")
-        if (fm.get("type") in ("concept", "entity", "comparison")
+        if (fm.get("type") in ("concept", "entity", "comparison", "synthesis")
                 and len(as_list(fm.get("sources"))) == 1 and "confidence" not in fm):
             single_src.append(f"{name(p)}：只有单一来源，且未设置 confidence")
 
@@ -836,7 +863,7 @@ def cmd_lint(root):
                 for p, (fm, body, text) in pages.items() if text.count("\n") + 1 > 200]
 
     # raw 哈希漂移
-    drift, unstamped = [], []
+    drift, unstamped, unlinked = [], [], []
     raw = root / "raw"
     if raw.is_dir():
         for p in sorted(raw.rglob("*")):
@@ -845,6 +872,8 @@ def cmd_lint(root):
             rel = p.relative_to(raw)
             if rel.parts[0] == "assets":
                 continue
+            if not p.name.endswith(".meta.md") and p.resolve() not in registered:
+                unlinked.append(f"{name(p)}：未找到登记此原件的来源页，请核对摄取进度")
             if p.name.endswith(".meta.md"):
                 fm, _, _ = split_fm(read(p))
                 target = p.parent / fm.get("source_file", "")
@@ -890,6 +919,7 @@ def cmd_lint(root):
         ("错误", "index 问题（运行 python kb_tools.py index 可自动修复）", index_issues),
         ("错误", "frontmatter 问题", fm_issues),
         ("错误", "来源页原文路径", source_issues),
+        ("提示", "待核对的归档资料", unlinked),
         ("提示", "暂无入链的页面", orphans),
         ("警告", "raw 资料哈希漂移", drift),
         ("警告", "有争议或低可信度的页面", flagged),
@@ -1249,7 +1279,11 @@ def main():
     sub.add_parser("index", help="自动重建 wiki/index.md")
     se = sub.add_parser("search", help="搜索 wiki 页面")
     se.add_argument("words", nargs="*", help="关键词（命中任意一个即可，命中越多排名越靠前）")
-    se.add_argument("--type", default="", help="只搜某类页面：source/concept/entity/comparison/query")
+    se.add_argument("--type", default="", help="只搜某类页面：" + "/".join(sorted(TYPES)))
+    scopes = se.add_mutually_exclusive_group()
+    scopes.add_argument("--joint", action="store_true", help="联合查找知识页与原文，显示出处与关联线索")
+    scopes.add_argument("--raw-only", action="store_true", help="仅查原件和已校验的转换阅读稿")
+    se.add_argument("--context-chars", type=int, help="联合或原文检索输出字符上限，默认 8000")
     se.add_argument("--tag", default="", help="只搜带有该标签的页面")
     se.add_argument("--limit", type=int, default=DEFAULT_SEARCH_LIMIT, help="最多显示几条（默认 10）")
     rc = sub.add_parser("recent", help="显示最近的日志记录")
@@ -1280,6 +1314,22 @@ def main():
     if args.cmd == "index":
         sys.exit(cmd_index(root))
     if args.cmd == "search":
+        if args.joint or args.raw_only:
+            if args.type or args.tag:
+                ap.error("--type 和 --tag 仅用于基础页面检索")
+            if not any(w.strip() for w in args.words) or args.limit < 1:
+                ap.error("请提供检索词及正数 --limit")
+            budget = args.context_chars if args.context_chars is not None else 8000
+            if budget < 256:
+                ap.error("--context-chars 至少为 256")
+            from kb_retrieval import retrieve
+            try:
+                print(retrieve(root, args.words, args.raw_only, args.limit, budget))
+            except (ValueError, OSError) as exc:
+                sys.exit(f"检索失败：{exc}")
+            return
+        if args.context_chars is not None:
+            ap.error("--context-chars 需配合 --joint 或 --raw-only")
         sys.exit(cmd_search(root, args.words, args.type, args.tag, args.limit))
     if args.cmd == "recent":
         sys.exit(cmd_recent(root, args.n))

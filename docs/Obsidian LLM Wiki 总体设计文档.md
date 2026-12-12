@@ -2,9 +2,9 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档版本 | 1.0 · 2026-12-12 |
+| 文档版本 | 1.1 · 2026-12-12 |
 | 文档状态 | 总体设计基线，供功能设计、开发、验收及后续修订使用 |
-| 实现快照 | `b990a81` · 下文“已有”均指该提交 |
+| 实现快照 | 初始基线 `b990a81`，第一阶段实现随 1.1 同提交 |
 | 适用范围 | 通用知识库内核、可选领域扩展及两者的协作方式 |
 
 **用户用自然语言提供资料、提出问题和确认重要变更。Agent 把资料编译为可持续更新的知识页，沿证据回答问题，在来源变化后找出需要复核的结论。** 用户可随时从 Obsidian 直接阅读、检查和编辑知识。
@@ -79,7 +79,7 @@ flowchart LR
 | 位置 | 用途与生命周期 |
 |---|---|
 | `inbox/` | 待分类资料，归档前确认归属 |
-| `raw/` | 原件、历史版本和来源登记。保留 articles、notes、papers、assets，规划增加 documents |
+| `raw/` | 原件、历史版本和来源登记。支持 articles、notes、papers、assets、documents |
 | `wiki/` | 可持续维护的知识页，文件名与页面名一致，正文使用 Obsidian 双链 |
 | `wiki/index.md`、`wiki/log.md` | Python 生成完整目录，Agent 追加操作记录 |
 | `wiki/_meta/`、`wiki/_archive/` | 管理信息与归档页面。按需增加主题地图和复核清单 |
@@ -97,7 +97,7 @@ flowchart LR
 | entity | `wiki/entities/` | 可识别对象的属性、职责和关系 |
 | comparison | `wiki/comparisons/` | 按相同维度比较版本、观点或方案 |
 | query | `wiki/queries/` | 经用户要求保存的问题、当时的答案、日期和依据 |
-| synthesis（规划） | `wiki/syntheses/` | 持续综合多份资料形成的主题认识、分歧和开放问题 |
+| synthesis | `wiki/syntheses/` | 持续综合多份资料形成的主题认识、分歧和开放问题 |
 
 按主题建页，按条款提取，按关键结论溯源。优先复用已有主题。独立可理解、有复用价值、需要单独更新的子主题可以拆页。规则、适用条件与例外应保持相邻。阅读分块服务于长文处理，页面数量由知识价值决定。
 
@@ -108,8 +108,8 @@ flowchart LR
 | 所有知识页 | `title`、`type`、`summary`、`created`、`updated`、`tags`、`sources` | 沿用现有核心字段。来源使用库根相对路径，摘要便于判断相关性 |
 | 可检索名称 | `aliases` | 按 Schema 要求覆盖正式名称、简称和常用问法 |
 | 质量信号 | `confidence`、`contested`、`contradictions` | 表达支持程度、争议及冲突对象，正文说明具体影响 |
-| 来源页可选扩展（规划） | `source_type`、`author`、`publisher`、`published`、`effective`、`expires` | 分别记录类型、发布信息和适用日期。日期使用 YYYY-MM-DD |
-| 版本关系（规划） | `source_status`、`supersedes` | 前者表示效力，后者列出有明确替代依据的旧来源页名。部分替代在正文列出条款 |
+| 来源页可选扩展 | `source_type`、`author`、`publisher`、`published`、`effective`、`expires` | 分别记录类型、发布信息和适用日期。日期使用 YYYY-MM-DD |
+| 版本关系 | `source_status`、`supersedes` | 前者表示效力，后者列出有明确替代依据的旧来源页名。部分替代在正文列出条款 |
 | 按需复核（规划） | `last_reviewed`、`review_due` | 记录实际复核日期和有依据的复核期限，独立于编辑日期 |
 
 沿用当前工具支持的单层 YAML 和简单列表。新字段按需补齐，旧页缺少效力信息时保留“未核实”。引入新页面类型时，同步检查 Schema、模板、索引、搜索、Lint、Bases 和旧库样例。
@@ -120,7 +120,7 @@ flowchart LR
 - **来源效力**适用于有时效的资料。候选值为 `draft`、`pending_effective`、`effective`、`partially_superseded`、`superseded`、`expired`、`unknown`。生效和替代关系需有原件依据。
 - **结论支持程度**结合直接性、适用性、来源可靠性、独立性和复核情况判断。页面级信号只供筛查，重要结论逐项核实。一份草案可以准确记录拟议内容，现行要求另查已生效依据。
 
-现行 Schema 和摄取技能对来源数量、较新日期已有判断规则。目标设计将来源独立性与效力核查纳入判断，实施时应同步修订两处规范。
+来源独立性和效力由 Agent 按 Schema 核实。Lint 校验来源状态取值、日期和前版引用，联合检索展示来源页登记的信息。
 
 ### 引用与溯源
 
@@ -225,10 +225,12 @@ flowchart LR
 | A10 | 正式换版、复核与归档 | 直接和间接影响可追踪，无关页面保留，历史依据可查 | 二 |
 | A11 | 启用及关闭领域扩展 | 专业检查按配置加载，关闭后通用页面仍可阅读和查询 | 二 |
 
-**现有基线复现。** 在仓库根目录运行下列命令。现有样例覆盖基本问句、筛选、页面增删改名与节假日例外漏项，其他目标场景需随实现补充。
+**第一阶段复现。** 在仓库根目录运行下列命令。自动测试覆盖基础检索、手动改写后的召回、引用范围、哈希异常、临时库撤销、综合页和版本字段。Agent 语义判断、完整摄取和跨来源合并需在宿主中另行验证，见[验收说明](../examples/equipment-loan/README.md)。
 
 ```shell
 python kb_tools.py --root examples/equipment-loan search "借出去的机器几天得还？" --limit 2
+python kb_tools.py --root examples/equipment-loan search --joint "设备借期" --limit 2
+python kb_tools.py --root examples/equipment-loan search --raw-only "7个自然日"
 python kb_tools.py --root examples/equipment-loan lint
 python examples/equipment-loan/test_example.py -v
 ```
@@ -242,6 +244,7 @@ python examples/equipment-loan/test_example.py -v
 | 版本 | 日期 | 变更与依据 |
 |---|---|---|
 | 1.0 | 2026-12-12 | 汇总五个专题与架构收敛方案。以 `b990a81` 为实现快照，确立通用内核、领域扩展、分期范围和验收矩阵 |
+| 1.1 | 2026-12-12 | 第一阶段加入 [Python 联合检索](../kb_retrieval.py)、综合页、来源效力和分阶段 Skills。旧库按需补录字段，空综合页分区维持原索引格式。 |
 
 ### 设计参考
 

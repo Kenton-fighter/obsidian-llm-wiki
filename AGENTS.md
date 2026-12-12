@@ -41,7 +41,7 @@
 
 ```
 inbox/        收件箱：尚未处理的新资料
-raw/          已归档的原始资料（articles / papers / notes / assets），正文只读
+raw/          已归档的原始资料（articles / documents / papers / notes / assets），正文只读
 wiki/
   SCHEMA.md   领域、约定、标签体系、写作风格、建页阈值、确认模式
   index.md    自动生成的分区目录（由 kb_tools.py index 生成），不要手动编辑
@@ -50,6 +50,7 @@ wiki/
   concepts/   概念页
   entities/   人物、组织、工具、项目
   comparisons/ 并列对比分析
+  syntheses/  跨来源长期综合
   queries/    值得保留的查询结果
   _meta/      规模变大后的主题地图（按需创建）
   _archive/   被完全取代的旧页面（按需创建）
@@ -85,7 +86,9 @@ kb_tools.py   辅助脚本，convert-batch 使用同目录的 convert_to_md.py
 
 ```
 python kb_tools.py search 关键词1 关键词2        # 搜索页面；命中任意一个即可，命中越多越靠前
-python kb_tools.py search rag --type concept     # 只搜某类页面（source/concept/entity/comparison/query）
+python kb_tools.py search rag --type concept     # 只搜某类页面
+python kb_tools.py search --joint "完整问题"       # 查知识页、原件和关联线索
+python kb_tools.py search --raw-only "关键词"     # 只查原件和校验通过的阅读稿
 python kb_tools.py search --tag 技术 --limit 20  # 只按标签筛选
 python kb_tools.py index                         # 重建 wiki/index.md（不要手动编辑它）
 python kb_tools.py recent 5                      # 最近 5 条日志，并统计总条数和 ingest 条数

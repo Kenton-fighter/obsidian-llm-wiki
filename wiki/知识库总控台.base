@@ -6,7 +6,7 @@ filters:
     - '!file.inFolder("wiki/_archive")'
     - '!file.inFolder("wiki/_meta")'
 formulas:
-  type_label: if(type == "concept", "📘 概念", if(type == "source", "📄 来源", if(type == "entity", "🏛️ 实体", if(type == "comparison", "⚖️ 对比", if(type == "query", "🔍 查询", type)))))
+  type_label: if(type == "concept", "📘 概念", if(type == "source", "📄 来源", if(type == "entity", "🏛️ 实体", if(type == "comparison", "⚖️ 对比", if(type == "query", "🔍 查询", if(type == "synthesis", "综合", type))))))
   status_flag: if(contested == true, "⚠️ 有争议", if(confidence == "low", "🟡 低可信", if(confidence == "medium", "🔵 中可信", if(confidence == "high", "🟢 高可信", "—"))))
   source_count: if(sources, sources.length, 0)
   link_count: file.links.length
@@ -86,6 +86,9 @@ views:
     filters: type == "source"
     order:
       - file.name
+      - source_status
+      - effective
+      - expires
       - summary
       - tags
       - formula.source_count
@@ -109,6 +112,7 @@ views:
       - source
       - entity
       - comparison
+      - synthesis
       - query
     order:
       - file.name

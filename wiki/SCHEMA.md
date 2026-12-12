@@ -29,7 +29,7 @@
 - frontmatter 里的 title 和 summary，如果含有「: 」（冒号加空格）或「 #」（空格加井号），必须用双引号包起来，否则 YAML 会报错或把后半段当注释截断。
 - wiki/index.md 由 `python kb_tools.py index` 根据各页面的 summary 自动生成，不要手动编辑；每次操作都要追加到 wiki/log.md。
 - summary 是一句话说明（不超过 80 字），要具体到让人不打开页面就能判断是否相关；索引和搜索都依赖它。
-- 溯源标记：综合了 3 个以上来源的页面，在依据某个具体来源的段落末尾加 ^[raw/articles/文件名.md]，方便追溯每个论断。单来源页面只需 sources 字段。
+- 一般说明使用 sources。跨来源归纳在段落末尾标注对应原件，例如 ^[raw/articles/文件名.md]。数字、时限、限制、例外、冲突和版本变化等关键结论即使只有一个来源也要注明条号、页码、表号或原文位置。多处转载同一原件按同一依据处理。
 
 ## 写作风格
 
@@ -49,7 +49,7 @@
 ---
 title: 页面标题
 aliases: [正式简称, 日常俗称, 高频词根]  # 概念/实体/对比页必填（4-8 个短词），来源/查询页可选
-type: source | concept | entity | comparison | query
+type: source | concept | entity | comparison | synthesis | query
 summary: 一句话说明（不超过 80 字），会自动显示在 index 中
 created: YYYY-MM-DD
 updated: YYYY-MM-DD
@@ -63,6 +63,14 @@ contradictions: [other-page]         # 与哪些页面冲突
 ```
 
 confidence 和 contested 对观点性强或变化快的主题尤其推荐。lint 会把 contested 为 true 和 confidence 为 low 的页面列出来供复查，避免薄弱的论断悄悄变成「公认事实」。
+
+可信度综合直接性、适用性、独立性和实际核实情况。可靠原件直接支持且已核实的结论可标 high。证据有局限时用 medium，间接或依据薄弱时用 low。逐项注明页面内不同结论的限制。
+
+## 来源版本
+
+来源页按需写 publisher、published（发布日）、effective（生效日）、expires（失效日），日期用 YYYY-MM-DD。created、updated 表示页面编辑时间。supersedes 列出明确被替代的旧来源页文件名（省略 .md），部分替代须在正文指出具体条款。草案只在正文说明关联。
+
+source_status 可取 draft（草案）、pending_effective（已发布待生效）、effective（现行有效）、partially_superseded（部分替代）、superseded（已替代）、expired（已失效）、unknown（待核）。缺失时按效力未核实处理。以原件的适用、替代及生效条款判断，分别记录摄取进度、文件效力和结论可信度。
 
 ## raw 资料的 frontmatter
 
@@ -89,7 +97,7 @@ PDF 等不能写 frontmatter 的文件，会在旁边生成一个同名的 .meta
 - 新建页面：某个实体或概念出现在 2 份以上来源中，或者是某一份来源的核心内容。
 - 补充已有页面：来源提到了已经有页面的内容。
 - 不要建页：一笔带过的内容、次要细节、领域之外的东西。
-- 拆分页面：超过约 200 行时，拆成子主题并互相链接。
+- 独立理解、复用或更新的主题可拆页。超过约 200 行时检查是否需要拆分。保持一般规则、条件和例外相邻。
 - 归档页面：内容被完全取代时，移到 wiki/_archive/，并从 index 中移除。
 
 ## 摄取防漏与检索保障
@@ -107,13 +115,14 @@ PDF 等不能写 frontmatter 的文件，会在旁边生成一个同名的 .meta
 - 概念页：定义或解释、当前的认识、不同来源的说法与开放问题、相关概念。
 - 实体页：是什么、关键事实和日期、与其他实体的关系、来源。
 - 对比页：对比什么以及为什么、对比维度（优先用表格）、结论或综合、来源。
+- 综合页：多个来源支持的长期主题、共同认识、差异和证据缺口。保留各来源的独立贡献，随资料更新。放在 wiki/syntheses/。
 - 查询页：原始问题、结论、依据的页面、日期。
 
 ## 更新策略
 
 新信息与已有内容冲突时：
 
-1. 先看日期，较新的来源通常优先。
+1. 先核对主体、对象、时间、范围和定义，再查正式生效与替代依据。保留仍适用的旧条款，拟议变化与现行要求分开说明。
 2. 如果确实矛盾，并列写出两种说法，各自注明日期和来源。
 3. 在 frontmatter 中标记 contradictions，必要时设置 contested: true。
 4. 在 lint 报告中提醒用户复查。
